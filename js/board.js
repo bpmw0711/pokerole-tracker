@@ -226,6 +226,20 @@
       });
     }
 
+    // 從外面（例如訓練家的隊伍清單）拖進來：opts.onExternalDrop({x, y, zone}, dataTransfer)
+    if (ed && opts.onExternalDrop) {
+      const ok = (e) => opts.acceptDrop ? opts.acceptDrop(e.dataTransfer) : true;
+      board.addEventListener('dragover', (e) => { if (!ok(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; board.classList.add('dropping'); });
+      board.addEventListener('dragleave', (e) => { if (!board.contains(e.relatedTarget)) board.classList.remove('dropping'); });
+      board.addEventListener('drop', (e) => {
+        board.classList.remove('dropping');
+        if (!ok(e)) return;
+        e.preventDefault();
+        const r = board.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width * 100, y = (e.clientY - r.top) / r.height * 100;
+        opts.onExternalDrop({ x: clamp(x, 3, 97), y: clamp(y, 4, 96), zone: B.zoneAt(x, y) }, e.dataTransfer);
+      });
+    }
     const wrap = h('div', { class: 'boardwrap' }, h('div', { class: 'boardscroll' }, board));
     // 額外的側：在戰場圖下面各一條，棋子拖進去就換成那一側
     if (extras.length) {

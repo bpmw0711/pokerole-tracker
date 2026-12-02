@@ -44,7 +44,7 @@
   const isPhoto = (src) => /^data:/.test(src || '');
   const sprite = (c, size) => {
     const x = R.dex(c), cls = 'tk-spr' + (size ? ' ' + size : '');
-    const av = c.character.avatar;
+    const av = F.avatarSrc(c.character.avatar);
     if (av) return h('img', { class: cls + (isPhoto(av) ? ' photo' : ''), src: av, alt: '', draggable: 'false', onerror: (e) => { e.target.style.visibility = 'hidden'; } });
     if (!x) return h('span', { class: cls + ' ph' }, R.isTrainer(c) ? '🧑' : '？');
     return h('img', { class: cls, src: SPR + x.img + '.png', alt: '', draggable: 'false', onerror: (e) => { e.target.style.visibility = 'hidden'; } });
@@ -222,6 +222,108 @@
       }
     }, `加入參戰者：${chars.map((x) => x.name || F.charName(DB, x)).join('、')}`);
   }
+  // ───────── 角色卡圖片：訓練家＋隨身隊伍（docs/decisions-character-card.md C9、C12、C17）─────────
+  // 訓練家的參戰者記 cardId（角色卡的 id）；隊伍裡的寶可夢記 trainer（訓練家參戰者的 id），character.id 是角色卡裡那隻的 id。
+  const teamOf = (tc) => S.combatants.filter((x) => x.trainer === tc.id);
+  const trainerOf = (c) => (c.trainer ? byId(c.trainer) : null);
+  function freshCombatant(ch, side, owner) {
+    const c = F.newCombatant(F.clone(ch), side, owner || '');
+    c.state.hp = R.maxHp(c, S.settings); c.state.will = R.maxWill(c);
+    return c;
+  }
+  // 讀進一張卡：新的卡加入訓練家（上場）與隨身隊伍（在隊伍裡、還沒上場）；同一張卡（id 相同）就更新
+  function addCard(card, side) {
+    const k = F.fromCard(card);
+    const old = S.combatants.find((c) => c.cardId && c.cardId === k.id);
+    if (old) return updateCard(old, k);
+    commit(() => {
+      const owner = k.trainer.player || '';
+      const tc = freshCombatant(k.trainer, side, owner); tc.cardId = k.id;
+      tc.character.name = uniqueName(tc.character.name || '訓練家');
+      S.combatants.push(tc);
+      for (const p of k.party) { const pc = freshCombatant(p, side, owner); pc.trainer = tc.id; pc.benched = true; S.combatants.push(pc); }
+    }, `讀入角色卡：${k.trainer.name || '訓練家'}（隊伍 ${k.party.length} 隻）`);
+    return true;
+  }
+  // 更新：基本資料換新的，HP、狀態等戰鬥中的數值保留；隊伍依角色卡增減
+  function updateCard(tc, k) {
+    const team = teamOf(tc);
+    const keep = team.filter((c) => k.party.some((p) => p.id === c.character.id));
+    const gone = team.filter((c) => !keep.includes(c));
+    const fresh = k.party.filter((p) => !team.some((c) => c.character.id === p.id));
+    const lines = [`更新「${cname(tc)}」的角色卡？`, '・基本資料換成新的（HP、異常狀態等戰鬥中的數值保留）'];
+    if (fresh.length) lines.push('・加入隊伍：' + fresh.map((p) => p.name).join('、'));
+    if (gone.length) lines.push('・移出隊伍（從戰場移除）：' + gone.map(cname).join('、'));
+    if (!confirm(lines.join('\n'))) return false;
+    commit(() => {
+      tc.character = F.clone(k.trainer);
+      keep.forEach((c) => { c.character = F.clone(k.party.find((p) => p.id === c.character.id)); });
+      const goneIds = new Set(gone.map((c) => c.id));
+      S.combatants = S.combatants.filter((c) => !goneIds.has(c.id));
+      S.effects = S.effects.filter((e) => !goneIds.has(e.scope));
+      fresh.forEach((p) => { const pc = freshCombatant(p, tc.side, tc.owner); pc.trainer = tc.id; pc.benched = true; S.combatants.push(pc); });
+    }, `更新角色卡：${k.trainer.name || cname(tc)}`);
+    return true;
+  }
+  async function readCards(files, side) {
+    let ok = 0; const bad = [];
+    for (const f of files) {
+      try {
+        const u8 = new Uint8Array(await f.arrayBuffer());
+        const r = window.PKPNG && window.PKPNG.isPng(u8) ? window.PKPNG.extract(u8) : null;
+        if (!r) { bad.push(`${f.name} 裡沒有角色卡資料`); continue; }
+        if (addCard(r.card, side)) ok++;
+      } catch (e) { bad.push(`${f.name}：${e.message}`); }
+    }
+    return { ok, bad };
+  }
+  // 上場與收回（收回後 HP 與狀態保留）
+  function deploy(c, d) {
+    commit(() => { c.benched = false; if (d && d.side) c.side = d.side; if (d && d.pos) c.pos = d.pos; else delete c.pos; }, `${cname(c)} 上場`);
+  }
+  function recall(c) {
+    commit(() => { c.benched = true; delete c.pos; if (S.turn.combatant === c.id) S.turn.combatant = null; }, `${cname(c)} 收回`);
+  }
+  // 遭遇範本 → pokepast 文字（只含寶可夢）
+  function tplPaste(t) {
+    const Pc = core(), sets = t.chars.filter((ch) => ch.kind !== 'trainer').map((ch) => F.charToSheet(DB, Pc, ch)).filter(Boolean);
+    return sets.length ? `=== ${t.name} ===\n\n` + Pc.toPasteTeam(sets) : '';
+  }
+
+  // ───────── 讀取檔案：角色卡圖片、pokepast 文字、戰場紀錄檔（C23）─────────
+  async function readFiles(files) {
+    files = [...files];
+    const cards = [], texts = [];
+    for (const f of files) {
+      const u8 = new Uint8Array(await f.arrayBuffer());
+      if (window.PKPNG && window.PKPNG.isPng(u8)) { cards.push(f); continue; }
+      const text = new TextDecoder().decode(u8).replace(/^﻿/, '');
+      if (/^\s*[{[]/.test(text)) {
+        let obj = null; try { obj = JSON.parse(text); } catch (e) { /* 不是 JSON */ }
+        if (obj && obj.schema === F.SESSION) {
+          if (confirm(`用「${f.name}」取代目前的場次？（目前的內容可以用復原找回）`)) { commit(() => { S = F.normalize(obj); UI.sel = null; }, '讀取戰場紀錄檔'); toast('已讀取戰場紀錄檔'); }
+          continue;
+        }
+        toast(`${f.name} 不是戰場紀錄檔`); continue;
+      }
+      texts.push(text);
+    }
+    if (cards.length) {
+      const r = await readCards(cards, 's1');
+      toast([r.ok ? `已讀入 ${r.ok} 張角色卡（放在「${S.sides[0].name}」，拖棋子可以換陣營）` : '', r.bad.join('；')].filter(Boolean).join('。'));
+    }
+    if (texts.length) openAdd('paste', texts.join('\n\n'));
+  }
+  let picker = null;
+  function pickFiles() {
+    if (!picker) {
+      picker = h('input', { type: 'file', multiple: true, accept: '.png,.txt,.json,image/png,text/plain,application/json', hidden: true,
+        onchange: (e) => { const fs = [...e.target.files]; e.target.value = ''; readFiles(fs); } });
+      document.body.append(picker);
+    }
+    picker.click();
+  }
+
   // 可以輸入 7（直接設定）、-3 或 +2（增減）
   function parseDelta(raw, cur) {
     raw = String(raw).trim().replace(/[−–]/g, '-').replace('＋', '+').replace(/\s/g, '');
@@ -329,7 +431,8 @@
         h('button', { class: 'tk-add', onclick: () => openAdd() }, '＋ 新增參戰者'),
         h('button', { id: 'sharebtn', class: live ? 'live' : '', onclick: openShare, title: '產生唯讀連結，玩家用手機就能看戰況' }, shareLabel()),
         h('button', { onclick: openDiscord, title: '把目前戰況整理成文字，貼到 Discord' }, '📋', h('span', { class: 'tk-bl' }, ' Discord')),
-        h('button', { onclick: openIO, title: '匯出／匯入場次存檔、開新場次' }, '💾', h('span', { class: 'tk-bl' }, ' 存檔')),
+        h('button', { onclick: pickFiles, title: '讀取角色卡圖片、pokepast 文字或戰場紀錄檔（也可以直接拖進頁面）' }, '📂', h('span', { class: 'tk-bl' }, ' 讀取檔案')),
+        h('button', { onclick: openIO, title: '下載戰場紀錄檔、開新場次' }, '💾', h('span', { class: 'tk-bl' }, ' 存檔')),
         h('button', { class: 'tk-icon', onclick: openSettings, title: '設定', 'aria-label': '設定' }, '⚙'),
         h('button', { class: 'tk-icon', onclick: openHelp, title: '說明與快捷鍵（?）', 'aria-label': '說明' }, '？')));
   }
@@ -396,13 +499,14 @@
     return h('div', { class: 'tk-empty' },
       h('h3', {}, '開始一場戰鬥'),
       h('ol', {},
-        h('li', {}, h('b', {}, '加入參戰者'), '：輸入物種快速加入、貼上玩家隊伍，或手動新增。'),
+        h('li', {}, h('b', {}, '加入參戰者'), '：讀入玩家的角色卡圖片、輸入物種快速加入野生寶可夢，或貼上 pokepast 文字。'),
         h('li', {}, h('b', {}, '拖棋子'), '到綠區（玩家方）、紅區（敵方）或白區（中立）。'),
         h('li', {}, '在「名單・先攻」輸入先攻，按底下的 ', h('b', {}, '▶ 開始'), '；之後每回合按 ', h('b', {}, '✓ 行動了', ), ' 或 ', h('b', {}, '✗ 保留'), ' 換下一位。')),
       h('div', { class: 'tk-erow' },
         h('button', { class: 'primary big', onclick: () => openAdd('quick') }, '＋ 新增參戰者'),
-        h('button', { onclick: () => openAdd('paste') }, '匯入玩家隊伍'),
-        h('button', { onclick: openIO }, '讀取存檔')));
+        h('button', { onclick: () => openAdd('card') }, '讀入玩家角色卡'),
+        h('button', { onclick: pickFiles }, '讀取檔案')),
+      h('p', { class: 'tk-note' }, '讀取檔案：角色卡圖片（加入訓練家與隊伍）、pokepast 文字（加入寶可夢）、戰場紀錄檔（接續上次的場次）。也可以直接把檔案拖進頁面。'));
   }
 
   const r1 = (n) => Math.round(n * 10) / 10;
@@ -410,7 +514,7 @@
     const tokens = activeOrder().map((c) => {
       const x = R.dex(c);
       return {
-        id: c.id, name: cname(c), img: x ? x.img : null, src: c.character.avatar || null, photo: isPhoto(c.character.avatar), trainer: R.isTrainer(c), side: c.side, pos: c.pos || null,
+        id: c.id, name: cname(c), img: x ? x.img : null, src: F.avatarSrc(c.character.avatar) || null, photo: isPhoto(c.character.avatar), trainer: R.isTrainer(c), side: c.side, pos: c.pos || null,
         hp: { pct: pct(c), text: `${Math.max(0, c.state.hp)}/${R.maxHp(c, S.settings)}` }, actions: c.state.actionCount,
         down: R.isDown(c), current: S.turn.combatant === c.id, sel: UI.sel === c.id, hidden: !!c.hidden,
         status: c.state.status.map((s) => s.kind), attached: effectsOf(c.id).map((e) => ({ id: e.id, name: e.name, rounds: e.rounds })),
@@ -455,6 +559,8 @@
       onCardRounds: (id, dl) => { const e = eff(id); if (e) commit(() => { e.rounds = Math.max(0, (e.rounds || 0) + dl); }, `條目「${e.name}」剩 ${Math.max(0, (e.rounds || 0) + dl)} 輪`); },
       onCardRemove: (id) => { const e = eff(id); if (e) commit(() => { S.effects = S.effects.filter((x) => x !== e); }, `移除條目：${e.name}`); },
       onBoardDbl: (d) => openEffect(null, d.zone === 's3' ? 'field' : d.zone, { x: r1(d.x), y: r1(d.y) }),
+      acceptDrop: (dt) => [...dt.types].includes('application/x-pkr-mon'),
+      onExternalDrop: (d, dt) => { const c = byId(dt.getData('application/x-pkr-mon')); if (c) deploy(c, { side: d.zone, pos: { x: r1(d.x), y: r1(d.y) } }); },
     };
   }
 
@@ -509,13 +615,30 @@
       h('button', { class: 'tk-cimg', onclick: () => openAvatar(c), title: R.isTrainer(c) ? '換圖示（預設圖示或上傳圖片）' : '換圖示（不換就用圖鑑小圖）', 'aria-label': '換圖示' }, sprite(c, 'lg'), h('span', { class: 'tk-cimg-ed', 'aria-hidden': 'true' }, '✎')),
       h('div', { class: 'tk-cmeta' },
         h('h2', {}, cname(c), c.hidden ? h('span', { class: 'tk-tag' }, '隱藏中') : null),
-        h('div', { class: 'tk-csub' }, R.types(c).map(typeChip), R.isTrainer(c) ? h('span', { class: 'tk-tag' }, '訓練家') : null, c.owner ? h('span', { class: 'tk-owner' }, '玩家：' + c.owner) : null),
+        h('div', { class: 'tk-csub' }, R.types(c).map(typeChip), R.isTrainer(c) ? h('span', { class: 'tk-tag' }, '訓練家') : null, c.owner ? h('span', { class: 'tk-owner' }, '玩家：' + c.owner) : null, trainerOf(c) ? h('button', { class: 'tk-link', onclick: () => select(trainerOf(c).id), title: '看訓練家' }, '訓練家：' + cname(trainerOf(c))) : null),
         h('div', { class: 'tk-csub' }, sideSel,
           cur ? h('span', { class: 'tk-now' }, '▶ 正在行動') : h('button', { class: 'tk-mini', onclick: () => commit(() => { S.turn.combatant = c.id; }, `指定輪到 ${cname(c)}`) }, '▶ 指定輪到他'))),
       h('button', { class: 'tk-mini tk-edit', onclick: () => openEdit(c), title: '編輯角色資料（能力值、招式、物種、最大 HP）' }, '✎ 編輯'));
+    if (R.isTrainer(c) && (c.cardId || teamOf(c).length)) return [head, hpSec(c), teamSec(c), actSec(c), statusSec(c), modsSec(c), effSec(c), infoSec(c), moreSec(c)];
     return [head, hpSec(c), actSec(c), statusSec(c), modsSec(c), movesSec(c), effSec(c), infoSec(c), moreSec(c)];
   }
 
+  function teamSec(tc) {
+    const team = teamOf(tc);
+    return h('section', { class: 'tk-sec' }, h('h3', {}, '隊伍', h('small', {}, `${team.length} 隻`)),
+      team.length ? h('div', { class: 'tk-team' }, team.map((c) => {
+        const down = R.isDown(c);
+        const row = h('div', { class: 'tk-trow' + (c.benched ? '' : ' out') + (down ? ' down' : ''), draggable: c.benched ? 'true' : 'false', 'data-id': c.id, title: c.benched ? '拖到戰場圖上就上場' : '' },
+          sprite(c, 'xs'),
+          h('button', { class: 'tk-lname', onclick: () => select(c.id) }, h('b', {}, cname(c)),
+            h('small', {}, `${c.benched ? '在隊伍裡' : '在場上'}・HP ${Math.max(0, c.state.hp)}/${R.maxHp(c, S.settings)}${down ? '・倒下' : ''}`)),
+          c.benched ? h('button', { class: 'tk-mini', onclick: () => deploy(c, { side: tc.side }) }, '上場') : h('button', { class: 'tk-mini', onclick: () => recall(c) }, '收回'));
+        row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-pkr-mon', c.id); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
+        row.addEventListener('dragend', () => row.classList.remove('dragging'));
+        return row;
+      })) : h('p', { class: 'tk-note' }, '這位訓練家的角色卡沒有隨身寶可夢。'),
+      h('p', { class: 'tk-note' }, '把寶可夢拖到戰場圖上就上場；收回後 HP 與狀態保留。玩家改了角色卡，把新的卡再讀一次就會更新。'));
+  }
   function hpBar(c, mode) {
     const max = Math.max(1, R.maxHp(c, S.settings)), hp = Math.max(0, c.state.hp);
     const p = Math.min(100, Math.round(hp / max * 100));
@@ -712,15 +835,16 @@
   }
   function moreSec(c) {
     const del = () => {
-      if (!confirm(`刪除「${cname(c)}」？（可以用復原找回）`)) return;
-      commit(() => { S.combatants = S.combatants.filter((x) => x !== c); S.effects = S.effects.filter((e) => e.scope !== c.id); }, `刪除參戰者：${cname(c)}`);
+      const team = R.isTrainer(c) ? teamOf(c) : [];
+      if (!confirm(`刪除「${cname(c)}」${team.length ? `和他的隊伍（${team.map(cname).join('、')}）` : ''}？（可以用復原找回）`)) return;
+      const ids = new Set([c.id, ...team.map((x) => x.id)]);
+      commit(() => { S.combatants = S.combatants.filter((x) => !ids.has(x.id)); S.effects = S.effects.filter((e) => !ids.has(e.scope)); }, `刪除參戰者：${cname(c)}${team.length ? '（含隊伍）' : ''}`);
     };
     return h('section', { class: 'tk-sec' }, h('details', { class: 'tk-det', open: UI.moreOpen ? true : undefined, ontoggle: (e) => { UI.moreOpen = e.target.open; } }, h('summary', {}, '更多操作'),
       h('div', { class: 'tk-more' },
         h('button', { onclick: () => commit(() => { c.state.fainted = !R.isDown(c); }, `${cname(c)} ${R.isDown(c) ? '起身' : '倒下'}`) }, R.isDown(c) ? '標為起身' : '標為倒下'),
         h('button', { onclick: () => commit(() => { c.benched = true; if (S.turn.combatant === c.id) S.turn.combatant = null; }, `${cname(c)} 收回／離場`) }, '收回（移到後備）'),
         h('button', { onclick: () => commit(() => { const copy = F.clone(c); copy.id = F.uid('c'); copy.character.name = uniqueName(cname(c)); delete copy.pos; S.combatants.push(copy); }, `複製 ${cname(c)}`) }, '複製一隻'),
-        h('button', { onclick: () => download(`${cname(c)}.json`, JSON.stringify(c.character, null, 2)) }, '匯出角色 JSON'),
         !R.isTrainer(c) ? h('button', { onclick: () => {
           const sh = F.charToSheet(DB, core(), c.character); if (!sh) return toast('找不到這隻的物種');
           copyText(core().toPaste(sh), (ok) => toast(ok ? '已複製 pokepast 文字' : '無法複製'));
@@ -760,7 +884,7 @@
       list.length ? h('div', { class: 'tk-lrows' }, rows) : h('p', { class: 'tk-note' }, '還沒有參戰者。'),
       h('h3', { class: 'tk-h3' }, '後備／已離場', h('small', {}, `${bench.length} 位`)),
       bench.length ? bench.map((c) => h('div', { class: 'tk-brow' }, sprite(c, 'xs'), h('b', {}, cname(c)),
-        h('small', {}, `${sideOf(c).name}${R.isDown(c) ? '・倒下' : `・HP ${c.state.hp}/${R.maxHp(c, S.settings)}`}`), h('span', { class: 'grow' }),
+        h('small', {}, `${trainerOf(c) ? cname(trainerOf(c)) + ' 的隊伍・' : ''}${sideOf(c).name}${R.isDown(c) ? '・倒下' : `・HP ${c.state.hp}/${R.maxHp(c, S.settings)}`}`), h('span', { class: 'grow' }),
         h('button', { class: 'tk-mini', onclick: () => commit(() => { c.benched = false; }, `${cname(c)} 上場`) }, '上場'),
         h('button', { class: 'tk-mini', onclick: () => openEdit(c) }, '編輯'),
         h('button', { class: 'tk-x', 'aria-label': '刪除', onclick: () => { if (!confirm(`刪除「${cname(c)}」？`)) return; commit(() => { S.combatants = S.combatants.filter((x) => x !== c); S.effects = S.effects.filter((e) => e.scope !== c.id); }, `刪除參戰者：${cname(c)}`); } }, '×')))
@@ -892,21 +1016,33 @@
   }
 
   // ───────── 新增參戰者 ─────────
-  function openAdd(tab) {
-    const state = { tab: tab || 'quick', side: S.sides.some((s) => s.id === UI.lastSide) ? UI.lastSide : S.sides[0].id, owner: '' };
+  function openAdd(tab, text) {
+    const state = { tab: tab || 'quick', text: text || '', side: S.sides.some((s) => s.id === UI.lastSide) ? UI.lastSide : S.sides[0].id, owner: '' };
     const body = h('div', {});
     const m = modal('新增參戰者', body, { wide: true });
     const head = () => {
       const sideSel = h('select', { 'aria-label': '加入哪一側', onchange: (e) => { state.side = e.target.value; UI.lastSide = state.side; savePref(); } }, S.sides.map((sd) => h('option', { value: sd.id, selected: sd.id === state.side }, sd.name)));
       const owner = h('input', { value: state.owner, placeholder: '玩家名（可空白）', 'aria-label': '玩家名', onchange: (e) => { state.owner = e.target.value; } });
-      const tabs = [['quick', '快速加入'], ['gen', '產生器（詳細條件）'], ['paste', '貼上隊伍／匯入檔案'], ['tpl', '遭遇範本'], ['manual', '手動新增']];
+      const tabs = [['card', '角色卡圖片'], ['quick', '快速加入'], ['gen', '產生器（詳細條件）'], ['paste', 'pokepast 文字'], ['tpl', '遭遇範本'], ['manual', '手動新增']];
       return h('div', {}, h('div', { class: 'row addhead' }, h('label', {}, '加入哪一側 ', sideSel), h('label', {}, '玩家 ', owner)),
         h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([k, t]) => h('button', { class: 'tab' + (state.tab === k ? ' on' : ''), role: 'tab', 'aria-selected': String(state.tab === k), onclick: () => { state.tab = k; draw(); } }, t))));
     };
     const add = (chars) => { addChars(chars, state.side, state.owner); toast(`已加入 ${chars.length} 位到「${(S.sides.find((s) => s.id === state.side) || {}).name}」`); };
     function draw() {
       body.replaceChildren(head());
-      ({ quick: drawQuick, gen: drawGen, paste: drawPaste, tpl: drawTpl, manual: drawManual }[state.tab] || drawQuick)();
+      ({ card: drawCard, quick: drawQuick, gen: drawGen, paste: drawPaste, tpl: drawTpl, manual: drawManual }[state.tab] || drawQuick)();
+    }
+    function drawCard() {
+      const msg = h('div', { class: 'pkio-msg', role: 'status' });
+      const file = h('input', { type: 'file', multiple: true, accept: '.png,image/png', onchange: async (e) => {
+        const r = await readCards([...e.target.files], state.side); e.target.value = '';
+        msg.className = 'pkio-msg' + (r.bad.length ? ' bad' : ''); msg.textContent = [r.ok ? `已讀入 ${r.ok} 張角色卡。` : '', r.bad.join('；')].filter(Boolean).join('');
+      } });
+      body.append(h('div', { class: 'tk-cardadd' },
+        h('label', { class: 'tk-upbtn big' }, '📂 選擇角色卡圖片（可以一次選好幾張）', file), msg,
+        h('p', { class: 'tk-note' }, '玩家在規則站「角色卡」頁下載的圖片。讀入後加入訓練家，隨身隊伍放在訓練家的「隊伍」欄，拖到戰場上就上場。NPC 訓練家也可以在角色卡頁做成角色卡。'),
+        h('p', { class: 'tk-note' }, '同一張卡再讀一次＝更新：換成新的基本資料，場上的 HP 與狀態保留。也可以直接把圖片拖進這個頁面。'),
+        h('p', {}, h('a', { href: SITE + 'card.html', target: '_blank', rel: 'noopener' }, '打開規則站的角色卡頁 ↗'))));
     }
     function drawQuick() {
       const Pc = core();
@@ -954,9 +1090,6 @@
       return new Promise((resolve) => {
         text = String(text || '').trim();
         if (!text) return resolve({ chars: [], msg: '請先貼上內容或選擇檔案。' });
-        if (/^[[{]/.test(text)) {
-          try { const chars = F.charsFromJSON(JSON.parse(text)); if (chars.length) return resolve({ chars, msg: '' }); } catch (e) { /* 當成文字處理 */ }
-        }
         core().importAny(text).then((r) => {
           if (!r.sets.length) return resolve({ chars: [], msg: r.errs.length ? r.errs.join('；') : '沒有讀到寶可夢，請確認內容。' });
           resolve({ chars: r.sets.map((s) => F.sheetToChar(DB, core(), s)), msg: [...r.warns, ...r.errs].join('；') });
@@ -964,9 +1097,9 @@
       });
     }
     function drawPaste() {
-      const ta = h('textarea', { rows: '10', spellcheck: 'false', placeholder: '貼上：\n・pokepast.es 網址或文字（Showdown 格式也行）\n・角色 JSON（單一角色或整隊）' });
+      const ta = h('textarea', { rows: '10', spellcheck: 'false', value: state.text || '', placeholder: '貼上 pokepast 文字（隨機產生器、角色卡頁複製來的都可以；Showdown 格式也行）' });
       const msg = h('div', { class: 'pkio-msg', role: 'status' });
-      const file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', onchange: (e) => {
+      const file = h('input', { type: 'file', accept: '.txt,text/plain', onchange: (e) => {
         const f = e.target.files[0]; if (!f) return;
         const rd = new FileReader(); rd.onload = () => { ta.value = String(rd.result); msg.textContent = `已讀入 ${f.name}，按「加入戰場」。`; }; rd.readAsText(f);
       } });
@@ -975,7 +1108,7 @@
           msg.textContent = '讀取中…';
           const r = await readText(ta.value);
           if (!r.chars.length) { msg.textContent = r.msg; msg.className = 'pkio-msg bad'; return; }
-          add(r.chars); msg.className = 'pkio-msg'; msg.textContent = `已加入 ${r.chars.length} 位。` + (r.msg ? '注意：' + r.msg : ''); ta.value = '';
+          add(r.chars); msg.className = 'pkio-msg'; msg.textContent = `已加入 ${r.chars.length} 位。` + (r.msg ? '注意：' + r.msg : ''); ta.value = ''; state.text = '';
         } }, '加入戰場'))));
     }
     function drawTpl() {
@@ -987,6 +1120,7 @@
         h('h4', {}, '已存的範本'),
         list.length ? list.map((t, i) => h('div', { class: 'tk-tplrow' }, h('div', { class: 'grow' }, h('b', {}, t.name), h('small', {}, t.chars.map((ch) => ch.name || F.charName(DB, ch)).join('、'))),
           h('button', { class: 'primary', onclick: () => add(F.clone(t.chars)) }, '放上場'),
+          h('button', { onclick: () => { const txt = tplPaste(t); if (!txt) return toast('範本裡沒有寶可夢'); copyText(txt, (ok) => toast(ok ? '已複製 pokepast 文字' : '無法複製')); }, title: '複製成 pokepast 文字（換電腦時貼回來）' }, '複製 pokepast 文字'),
           h('button', { class: 'tk-x', 'aria-label': '刪除範本', onclick: () => { if (!confirm(`刪除範本「${t.name}」？`)) return; list.splice(i, 1); lsSet(TPL_KEY, list); draw(); } }, '×')))
           : h('p', { class: 'tk-note' }, '還沒有範本。備團時把敵人放上場、存成範本，開打時一鍵放上場。'),
         h('h4', {}, '把目前場上的一側存成範本'),
@@ -996,7 +1130,17 @@
           const nm = name.value.trim() || `${S.title || '遭遇'}・${mem.length} 位`;
           list.unshift({ name: nm, chars: mem.map((c) => F.clone(c.character)) }); lsSet(TPL_KEY, list.slice(0, 40)); toast(`已存成範本「${nm}」`); draw();
         } }, '存成範本')),
-        h('p', { class: 'tk-note' }, '範本存在這個瀏覽器裡，只存角色資料（不含 HP 等戰鬥狀態）。放上場時加到上面選的那一側。')));
+        h('h4', {}, '用 pokepast 文字新增範本'),
+        (() => {
+          const ta = h('textarea', { rows: '4', spellcheck: 'false', placeholder: '=== 範本名稱 ===\n\n寶可夢一\n…\n\n寶可夢二\n…', 'aria-label': 'pokepast 文字' });
+          return h('div', { class: 'paste' }, ta, h('div', { class: 'row' }, h('button', { onclick: () => {
+            const r = core().fromPaste(ta.value);
+            if (!r.sets.length) return toast(r.errs.join('；') || '沒有讀到寶可夢');
+            const nm = r.title || name.value.trim() || `範本・${r.sets.length} 隻`;
+            list.unshift({ name: nm, chars: r.sets.map((x) => F.sheetToChar(DB, core(), x)) }); lsSet(TPL_KEY, list.slice(0, 40)); toast(`已新增範本「${nm}」`); draw();
+          } }, '存成範本')));
+        })(),
+        h('p', { class: 'tk-note' }, '範本存在這個瀏覽器裡，只存角色資料（不含 HP 等戰鬥狀態）。放上場時加到上面選的那一側。換電腦時用「複製 pokepast 文字」帶走，再貼到這裡（訓練家不會包含在文字裡）。')));
     }
     function drawManual() {
       const Pc = core();
@@ -1066,7 +1210,7 @@
     // 圖示：在這個視窗裡改的是複本 t，按「完成」才套用
     const avBox = h('div', { class: 'tk-avrow' });
     const drawAv = () => avBox.replaceChildren(
-      h('span', { class: 'tk-avprev' }, t.avatar ? h('img', { src: t.avatar, alt: '', class: isPhoto(t.avatar) ? 'photo' : '' }) : h('span', {}, '🧑')),
+      h('span', { class: 'tk-avprev' }, t.avatar ? h('img', { src: F.avatarSrc(t.avatar), alt: '', class: isPhoto(t.avatar) ? 'photo' : '' }) : h('span', {}, '🧑')),
       h('button', { onclick: () => openAvatar(c, (src) => { if (src) t.avatar = src; else delete t.avatar; drawAv(); }, t.avatar) }, '選圖示／上傳圖片…'),
       t.avatar ? h('button', { class: 'tk-link', onclick: () => { delete t.avatar; drawAv(); } }, '清除') : null);
     drawAv();
@@ -1074,7 +1218,7 @@
       h('label', {}, '圖示', avBox),
       f('名稱', txt('name')), f('玩家', ownerIn), f('陣營（側）', sideSel), f('階級', rank), f('年齡', txt('age')), f('概念', txt('concept')), f('性格', txt('nature')), f('最大 HP 覆寫', maxHp),
       grid('能力值', ['str', 'dex', 'vit', 'ins'], t.attr, F.ATTR_ZH), grid('社交能力值', F.SOC, t.social, F.SOC_ZH),
-      grid('技能', [...F.SK_TRAINER, 'throw'], t.skills, F.SK_ZH),
+      grid('技能', F.SK_TRAINER, t.skills, F.SK_ZH),
       f('備註', h('textarea', { rows: '3', value: t.note || '', onchange: (e) => { t.note = e.target.value; } })),
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => {
         commit(() => {
@@ -1110,7 +1254,7 @@
   // onPick(src|null)：有給就交給呼叫者（例如編輯視窗裡的複本），沒給就直接改這位參戰者
   function openAvatar(c, onPick, current) {
     const T = window.PKTRAINERS || { base: '', featured: [], all: [] };
-    const cur = onPick ? current : c.character.avatar;
+    const cur = F.avatarSrc(onPick ? current : c.character.avatar);
     const urlOf = (id) => T.base + id + '.png';
     const apply = (src, label) => {
       if (onPick) onPick(src);
@@ -1122,7 +1266,7 @@
       try { apply(await readImage(e.target.files[0]), '上傳的圖片'); } catch (err) { msg.className = 'pkio-msg bad'; msg.textContent = err.message; }
     } });
     const zh = Object.fromEntries(T.featured);
-    const tile = (id) => h('button', { class: 'tk-avtile' + (cur === urlOf(id) ? ' on' : ''), title: zh[id] ? `${zh[id]}（${id}）` : id, onclick: () => apply(urlOf(id), zh[id] || id) },
+    const tile = (id) => h('button', { class: 'tk-avtile' + (cur === urlOf(id) ? ' on' : ''), title: zh[id] ? `${zh[id]}（${id}）` : id, onclick: () => apply('showdown:' + id, zh[id] || id) },
       h('img', { src: urlOf(id), alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('button').hidden = true; } }), h('small', {}, zh[id] || id));
     const grid = h('div', { class: 'tk-avgrid' });
     const q = h('input', { class: 'grow', type: 'search', placeholder: '搜尋（英文檔名或中文，例如 may、hiker、gen3、小遙）', 'aria-label': '搜尋圖示' });
@@ -1144,7 +1288,7 @@
         h('span', { class: 'tk-avprev big' }, cur ? h('img', { src: cur, alt: '', class: isPhoto(cur) ? 'photo' : '' }) : sprite(c, 'lg')),
         h('div', { class: 'tk-avup' },
           h('label', { class: 'tk-upbtn' }, '⬆ 上傳自己的圖片', file),
-          h('small', {}, '會縮到 128×128 以內，存在角色資料裡（匯出角色 JSON 時一起帶走）。'),
+          h('small', {}, '會縮到 128×128 以內，存在角色資料裡。'),
           cur ? h('button', { class: 'tk-link', onclick: () => apply(null) }, R.isTrainer(c) ? '清除圖示' : '清除，改回圖鑑小圖') : null),
         msg),
       h('div', { class: 'tk-avsearch' }, q, more),
@@ -1245,46 +1389,25 @@
   }
 
   // ───────── 存檔（匯入／匯出）─────────
+  function exportSession() {
+    const d = new Date(), name = `${S.title || '戰場紀錄'}-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.json`;
+    download(name, JSON.stringify(Object.assign({}, S, { saved: d.toISOString(), log: [] }), null, 2)); // 不存行動紀錄（C13）
+    return name;
+  }
   function openIO() {
     const msg = h('div', { class: 'pkio-msg', role: 'status' });
-    const file = h('input', { type: 'file', accept: '.json,application/json', onchange: (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      const rd = new FileReader();
-      rd.onload = () => {
-        try {
-          const obj = JSON.parse(String(rd.result));
-          if (obj && obj.schema === F.SESSION) {
-            if (!confirm(`用「${f.name}」取代目前的場次？（目前的內容可以用復原找回）`)) return;
-            commit(() => { S = F.normalize(obj); UI.sel = null; }, '匯入場次存檔');
-            m.close(); toast('已匯入場次');
-          } else {
-            const chars = F.charsFromJSON(obj);
-            if (!chars.length) { msg.className = 'pkio-msg bad'; msg.textContent = '這不是場次存檔，也不是角色檔。'; return; }
-            m.close(); openAdd('paste'); toast('這是角色檔：請在這裡選擇檔案，加入戰場。');
-          }
-        } catch (err) { msg.className = 'pkio-msg bad'; msg.textContent = '讀取失敗：' + err.message; }
-      };
-      rd.readAsText(f);
-    } });
     const saved = S.saved ? new Date(S.saved) : null;
     const body = h('div', { class: 'io' },
-      h('p', { class: 'tk-okline' }, '✔ 每次修改都會自動存在這個瀏覽器裡', saved ? `（上次：${pad2(saved.getHours())}:${pad2(saved.getMinutes())}）` : '', '。換電腦、換瀏覽器或清除網站資料就會消失，跑完團請匯出一份。'),
-      h('h4', {}, '匯出'),
-      h('div', { class: 'row' },
-        h('button', { class: 'primary', onclick: () => {
-          const d = new Date(); const name = `${S.title || '戰場記錄'}-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.json`;
-          download(name, JSON.stringify(Object.assign({}, S, { saved: d.toISOString() }), null, 2)); msg.className = 'pkio-msg'; msg.textContent = '已下載 ' + name;
-        } }, '匯出場次存檔 (.json)'),
-        h('button', { onclick: () => {
-          const list = S.combatants.map((c) => c.character);
-          download(`${S.title || '戰場記錄'}-角色.json`, JSON.stringify({ schema: F.CHAR, list }, null, 2));
-        } }, '只匯出所有角色 (.json)')),
-      h('h4', {}, '匯入'),
-      h('p', { class: 'muted small' }, '選擇場次存檔會取代目前的場次；角色檔（或 pokepast 文字）請用「＋ 新增參戰者」的「貼上隊伍／匯入檔案」。'),
-      h('div', { class: 'row' }, file), msg,
+      h('p', { class: 'tk-okline' }, '✔ 每次修改都會自動存在這個瀏覽器裡', saved ? `（上次：${pad2(saved.getHours())}:${pad2(saved.getMinutes())}）` : '', '。換電腦、換瀏覽器或清除網站資料就會消失，跑完團請下載一份。'),
+      h('h4', {}, '下載'),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => { const n = exportSession(); msg.className = 'pkio-msg'; msg.textContent = '已下載 ' + n; } }, '下載戰場紀錄檔 (.json)')),
+      h('p', { class: 'muted small' }, '包含參戰者、HP 與狀態、戰場條目與設定；不含行動紀錄。下次用「讀取檔案」接續。'),
+      h('h4', {}, '讀取'),
+      h('div', { class: 'row' }, h('button', { onclick: () => { m.close(); pickFiles(); } }, '📂 讀取檔案…')),
+      h('p', { class: 'muted small' }, '戰場紀錄檔會取代目前的場次；角色卡圖片會加入訓練家與隊伍；pokepast 文字會加入寶可夢。也可以直接把檔案拖進頁面。'), msg,
       h('h4', {}, '開新場次'),
       h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => {
-        if (!confirm('開新場次？目前的場次會被清空（可以用復原找回，但關掉分頁就沒了，建議先匯出）。')) return;
+        if (!confirm('開新場次？目前的場次會被清空（可以用復原找回，但關掉分頁就沒了，建議先下載）。')) return;
         const keep = { sides: S.sides, settings: S.settings };
         commit(() => { S = Object.assign(F.newSession(), keep); UI.sel = null; }, '開新場次'); m.close();
       } }, '開新場次（清空）'), h('small', { class: 'muted' }, '會保留側的名稱、顏色與規則設定。')));
@@ -1370,7 +1493,7 @@
     const body = h('div', { class: 'tk-help' },
       h('h4', {}, '三個步驟'),
       h('ol', {},
-        h('li', {}, h('b', {}, '＋ 新增參戰者'), '：輸入物種快速加入野生寶可夢，或貼上玩家的 pokepast／角色 JSON。'),
+        h('li', {}, h('b', {}, '＋ 新增參戰者'), '：讀入玩家的角色卡圖片、輸入物種快速加入野生寶可夢，或貼上 pokepast 文字。'),
         h('li', {}, h('b', {}, '拖棋子'), '：綠區＝玩家方、紅區＝敵方、白區＝中立。'),
         h('li', {}, h('b', {}, '跑回合'), '：在「名單・先攻」輸入先攻並排序，按底下 ▶ 開始；每位行動完按「✓ 行動了」，保留就按「✗ 保留」；大家都保留後按「⏭ 結束本輪」。')),
       h('h4', {}, '名詞'),
@@ -1417,6 +1540,14 @@
       else if (e.key === '?') { e.preventDefault(); openHelp(); }
     });
     window.addEventListener('resize', () => closePop());
+    const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    document.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add('tk-filedrop'); } });
+    document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('tk-filedrop'); });
+    document.addEventListener('drop', (e) => {
+      document.body.classList.remove('tk-filedrop');
+      if (!hasFiles(e) || !e.dataTransfer.files.length || (e.target.closest && e.target.closest('.pkio'))) return;
+      e.preventDefault(); readFiles(e.dataTransfer.files);
+    });
     render();
     if (window.PKShare && window.PKShare.status.id) window.PKShare.schedule(() => S, refreshShareBtn); // 重新整理後把目前狀態再同步一次
   }

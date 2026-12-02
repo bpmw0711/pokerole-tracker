@@ -362,13 +362,8 @@ function fromPaste(text){var t=String(text||'').replace(/\r\n?/g,'\n').trim(),ti
   var m=b.match(/^===\s*(.*?)\s*===$/);if(m){title=m[1].replace(/^\[[^\]]*\]\s*/,'').replace(/^.*\//,'');return}
   var s=parseSet(b,warns);if(!s)return;if(s.err)errs.push(s.err);else sets.push(s)});
  return {title:title,sets:sets,warns:warns,errs:errs}}
-// 讀取任何來源：pokepast.es 網址、分享連結（#s=…）或文字
-function importAny(text){text=String(text||'').trim();
- var m=text.match(/^https?:\/\/pokepast\.es\/([A-Za-z0-9]+)/i);
- if(m)return fetch('https://pokepast.es/'+m[1]+'/json').then(function(r){if(!r.ok)throw new Error('找不到這個 pokepast.es 頁面');return r.json()}).then(function(j){var r=fromPaste(j.paste);if(!r.title)r.title=j.title||'';return r},function(e){throw new Error(e.message&&e.message!=='Failed to fetch'?e.message:'無法連到 pokepast.es，請改貼文字內容')});
- m=text.match(/#s=([A-Za-z0-9_-]+)/);
- if(m){var s=decode(m[1]);return Promise.resolve(valid(s)?{title:'',sets:[s],warns:[],errs:[]}:{title:'',sets:[],warns:[],errs:['分享連結讀不出內容']})}
- return Promise.resolve(fromPaste(text))}
+// 讀取 pokepast 文字（不讀 pokepast.es 網址與分享連結，見 docs/decisions-character-card.md C24、C25）
+function importAny(text){return Promise.resolve(fromPaste(text))}
 // 送到 pokepast.es 建立頁面（開新分頁；公開網址，知道連結的人都看得到）
 function uploadPaste(text,title,author){var f=document.createElement('form');f.method='post';f.action='https://pokepast.es/create';f.target='_blank';f.style.display='none';
  function add(n,v){var e=document.createElement('textarea');e.name=n;e.value=v;f.appendChild(e)}
@@ -390,8 +385,9 @@ function dialog(o){var back=document.createElement('div');back.className='pkio-b
    if(!r.sets.length){say(r.errs.length?r.errs.join('；'):'沒有讀到寶可夢，請確認貼上的內容。',true);return}
    var res=im.fn(r);if(res===true){close();return}
    var extra=r.warns.concat(r.errs);say((typeof res==='string'?res:'已匯入 '+r.sets.length+' 隻。')+(extra.length?'　注意：'+extra.join('；'):''))},function(e){say(e.message,true)})})});
+ if((o.imports||[]).length)btn('讀取 .txt 檔案',null,function(){var f=document.createElement('input');f.type='file';f.accept='.txt,text/plain';
+  f.addEventListener('change',function(){var x=f.files[0];if(!x)return;x.text().then(function(t){ta.value=t;say('已讀入 '+x.name+'，按「'+o.imports[0].label+'」。')})});f.click()});
  btn('複製',null,function(){copyText(ta.value,function(ok){say(ok?'已複製文字':'無法複製，請手動選取',!ok)})});
- btn('上傳到 pokepast.es',null,function(){if(!ta.value.trim())return;uploadPaste(ta.value,o.uploadTitle||'',o.author||'');say('已在新分頁開啟 pokepast.es。上傳後知道連結的人都看得到。')});
  btn('下載 .txt',null,function(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ta.value],{type:'text/plain;charset=utf-8'}));a.download=(o.uploadTitle||'pokerole')+'.txt';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500)});
  btn('關閉',null,close);
  back.addEventListener('click',function(e){if(e.target===back)close()});

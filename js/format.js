@@ -10,8 +10,8 @@
   F.SOC = ['tough', 'cool', 'beauty', 'clever', 'cute']; // 順序與規則站相同
   F.SOC_ZH = { tough: '強壯', cool: '帥氣', beauty: '美麗', clever: '聰明', cute: '可愛' };
   F.SK_POKE = ['brawl', 'channel', 'clash', 'evasion', 'alert', 'athletic', 'nature', 'stealth', 'allure', 'etiquette', 'intimidate', 'perform'];
-  F.SK_TRAINER = ['brawl', 'channel', 'clash', 'evasion', 'alert', 'athletic', 'nature', 'stealth', 'empathy', 'etiquette', 'intimidate', 'perform', 'crafts', 'lore', 'medicine', 'science'];
-  F.SK_ZH = { brawl: '鬥毆', channel: '導引', clash: '對抗', evasion: '閃避', throw: '投擲', alert: '警覺', athletic: '運動', nature: '自然', stealth: '隱匿',
+  F.SK_TRAINER = ['brawl', 'throw', 'evasion', 'weapons', 'alert', 'athletic', 'nature', 'stealth', 'empathy', 'etiquette', 'intimidate', 'perform', 'crafts', 'lore', 'medicine', 'science']; // 原書訓練家技能（和角色卡相同）
+  F.SK_ZH = { brawl: '鬥毆', channel: '導引', clash: '對抗', evasion: '閃避', throw: '投擲', weapons: '武器', alert: '警覺', athletic: '運動', nature: '自然', stealth: '隱匿',
     allure: '魅惑', empathy: '共感', etiquette: '禮儀', intimidate: '威嚇', perform: '表演', crafts: '工藝', lore: '傳聞', medicine: '醫藥', science: '科學' };
   F.STAT_KEYS = ['str', 'dex', 'vit', 'spe', 'ins', 'def', 'spdef'];
   F.STATUS_ZH = { burn: '灼傷', poison: '中毒', badPoison: '劇毒', para: '麻痺', sleep: '睡眠', freeze: '冰凍', confuse: '混亂', flinch: '畏縮', infat: '著迷', disable: '定身法', block: '阻擋', custom: '自訂' };
@@ -69,6 +69,7 @@
       for (const k of ['status', 'usedMoves']) if (!Array.isArray(c.state[k])) c.state[k] = [];
       if (!c.state.mods || typeof c.state.mods !== 'object') c.state.mods = {};
       if (c.owner == null) c.owner = '';
+      if (c.character && c.character.avatar) c.character.avatar = F.avatarKey(c.character.avatar); // 舊存檔的 Showdown 完整網址改成檔名
       if (!c.side || !s.sides.some((x) => x.id === c.side)) c.side = s.sides[0].id;
     }
     return s;
@@ -141,14 +142,22 @@
     };
   };
 
-  // 任意 JSON → 角色清單（單一角色、{list}、存檔裡的參戰者都收）
-  F.charsFromJSON = (obj) => {
-    if (!obj || typeof obj !== 'object') return [];
-    if (Array.isArray(obj)) return obj.flatMap(F.charsFromJSON);
-    if (obj.schema === F.SESSION) return (obj.combatants || []).map((c) => c.character).filter(Boolean);
-    if (Array.isArray(obj.list)) return obj.list.filter((c) => c && c.kind);
-    if (obj.kind === 'pokemon' || obj.kind === 'trainer') return [obj];
-    return [];
+  // 圖示：角色卡存 showdown:檔名（Showdown 訓練家圖）或 data: 網址（上傳的圖）；舊存檔可能是完整網址
+  F.avatarSrc = (av) => {
+    if (!av) return '';
+    if (av.startsWith('showdown:')) { const T = root.PKTRAINERS || { base: 'https://play.pokemonshowdown.com/sprites/trainers/' }; return T.base + av.slice(9) + '.png'; }
+    return av;
+  };
+  F.SHOWDOWN_RE = /^https:\/\/play\.pokemonshowdown\.com\/sprites\/trainers\/([^/]+)\.png$/;
+  F.avatarKey = (src) => { const m = String(src || '').match(F.SHOWDOWN_RE); return m ? 'showdown:' + m[1] : src; };
+
+  // 角色卡圖片（pkr-card/1）→ 戰場用的角色：訓練家＋隨身隊伍（箱子不帶，C12）
+  F.fromCard = (card) => {
+    const C = root.PKCARD;
+    const k = C ? C.normCard(card) : card;
+    const trainer = clone(k.trainer);
+    const party = k.pokemon.filter((p) => p.place === 'party').map(clone);
+    return { id: k.id, trainer, party };
   };
 
   F.charName = (DB, c) => c.name || (c.kind === 'pokemon' && F.dexIndex(DB, c.species, c.num) >= 0 ? DB.dex[F.dexIndex(DB, c.species, c.num)].z : '（未命名）');
