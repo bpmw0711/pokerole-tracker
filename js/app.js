@@ -431,8 +431,7 @@
         h('button', { class: 'tk-add', onclick: () => openAdd() }, '＋ 新增參戰者'),
         h('button', { id: 'sharebtn', class: live ? 'live' : '', onclick: openShare, title: '產生唯讀連結，玩家用手機就能看戰況' }, shareLabel()),
         h('button', { onclick: openDiscord, title: '把目前戰況整理成文字，貼到 Discord' }, '📋', h('span', { class: 'tk-bl' }, ' Discord')),
-        h('button', { onclick: pickFiles, title: '讀取角色卡圖片、pokepast 文字或戰場紀錄檔（也可以直接拖進頁面）' }, '📂', h('span', { class: 'tk-bl' }, ' 讀取檔案')),
-        h('button', { onclick: openIO, title: '下載戰場紀錄檔、開新場次' }, '💾', h('span', { class: 'tk-bl' }, ' 存檔')),
+        h('button', { onclick: openIO, title: '讀取檔案、下載戰場紀錄檔、開新場次（也可以直接把檔案拖進頁面）' }, '💾', h('span', { class: 'tk-bl' }, ' 檔案')),
         h('button', { class: 'tk-icon', onclick: openHelp, title: '說明、快捷鍵與設定（?）', 'aria-label': '說明與設定' }, '？')));
   }
 
@@ -1411,7 +1410,7 @@
         h('li', {}, h('b', {}, '讀取檔案'), '：戰場紀錄檔（取代目前的場次）、角色卡圖片（加入訓練家與隊伍）、pokepast 文字（加入寶可夢）。也可以直接把檔案拖進頁面。'),
         h('li', {}, h('b', {}, '下載檔案'), '：戰場紀錄檔（.json），含參戰者、HP 與狀態、戰場條目與設定，不含行動紀錄。'),
         h('li', {}, h('b', {}, '開新場次'), '：清空目前的場次，保留側的名稱、顏色與規則設定。')));
-    const m = modal('存檔', body);
+    const m = modal('檔案', body);
   }
 
   // ───────── 分享給玩家 ─────────

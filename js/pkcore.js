@@ -90,14 +90,14 @@ function roll(x,rank,style){
 function valid(s){return s&&D[s.i]&&RANK[s.rank]&&Array.isArray(s.st)&&s.st.length===5&&Array.isArray(s.so)&&s.so.length===5&&Array.isArray(s.sk)&&s.sk.length===12&&Array.isArray(s.mv)}
 
 // ---------- 角色卡畫面 ----------
-// hollow：起始值不畫實心（社交能力值；能力值的起始值才畫實心）
+// 實心＝起始值、紅色＝分配的點數，實心＋紅色的數量就是數值（技能起始值 0，所以全部從空心開始）
 function pips(base,val,cap,hollow){var h='',b=Math.min(base,val),n=isFinite(cap)?Math.max(cap,val):val;
  for(var i=0;i<n;i++)h+='<i class="'+(i<b?(hollow?'':'b'):i<val?'a':'')+'"></i>';return '<span class="pips" aria-hidden="true">'+h+'</span>'}
 function stepBtn(g,k,d,on){return '<button type="button" class="gb" data-a="step" data-g="'+g+'" data-k="'+k+'" data-d="'+d+'" data-fid="'+g+k+d+'"'+(on?'':' disabled')+' aria-label="'+(d>0?'增加':'減少')+'">'+(d>0?'+':'−')+'</button>'}
 function row(s,g,k,name,base,val,cap,x,suffix){
  var rem=budget(s,g)-spent(s,g,x),over=!s.free&&val>cap;
  var inc=s.free?val<FREE_MAX:(val<cap&&rem>0),dec=val>minOf(s,g,k,x);
- return '<div class="gr'+(over?' over':'')+'"><span class="sd-n">'+name+'</span>'+pips(base,val,cap,g==='so')+'<span class="sd-v">'+val+(suffix||'')+'</span>'+stepBtn(g,k,-1,dec)+stepBtn(g,k,1,inc)+'</div>'}
+ return '<div class="gr'+(over?' over':'')+'"><span class="sd-n">'+name+'</span>'+pips(base,val,cap)+'<span class="sd-v">'+val+(suffix||'')+'</span>'+stepBtn(g,k,-1,dec)+stepBtn(g,k,1,inc)+'</div>'}
 function remark(s,g,x){var r=budget(s,g)-spent(s,g,x);
  if(s.free)return '<small>已用 '+spent(s,g,x)+' 點（階級 '+budget(s,g)+' 點）</small>';
  return r<0?'<small class="warn">超出 '+(-r)+' 點</small>':'<small'+(r>0?' class="left"':'')+'>剩餘 '+r+' ／ 共 '+budget(s,g)+' 點</small>'}
