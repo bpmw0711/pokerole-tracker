@@ -425,3 +425,4 @@ code { font: 700 12.5px ui-monospace, Consolas, monospace; background: var(--pan
 .tk-upbtn { position: relative; cursor: pointer; }
 .board.dropping { outline: 4px dashed var(--sun, #f2c14e); outline-offset: -4px; }
 body.tk-filedrop::after { content: '放開就讀取（角色卡圖片、pokepast 文字、戰場紀錄檔）'; position: fixed; inset: 12px; display: grid; place-items: center; border: 4px dashed var(--sun, #f2c14e); border-radius: 16px; background: rgba(12, 40, 60, .55); color: #fff; font-size: 20px; font-weight: 700; z-index: 9999; pointer-events: none; }
+.tk-io3 { gap: 8px; flex-wrap: wrap; } .tk-io3 button { flex: 1 1 120px; } .tk-iohelp { margin: 8px 0 0; padding-left: 1.2em; line-height: 1.6; }

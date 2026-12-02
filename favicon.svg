@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 超級球：上半黑底、兩條黃色條紋，下半白，中間黑帶與按鈕 -->
+  <defs><clipPath id="b"><circle cx="32" cy="32" r="29"/></clipPath></defs>
+  <g clip-path="url(#b)">
+    <rect width="64" height="32" fill="#26282c"/>
+    <path d="M14 32 V0 h9 V32 Z M41 32 V0 h9 V32 Z" fill="#f5c330"/>
+    <rect y="32" width="64" height="32" fill="#f7f7f4"/>
+    <rect y="28.5" width="64" height="7" fill="#26282c"/>
+  </g>
+  <circle cx="32" cy="32" r="29" fill="none" stroke="#26282c" stroke-width="4"/>
+  <circle cx="32" cy="32" r="9" fill="#26282c"/>
+  <circle cx="32" cy="32" r="5.5" fill="#f7f7f4"/>
+</svg>

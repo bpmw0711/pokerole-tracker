@@ -433,8 +433,7 @@
         h('button', { onclick: openDiscord, title: '把目前戰況整理成文字，貼到 Discord' }, '📋', h('span', { class: 'tk-bl' }, ' Discord')),
         h('button', { onclick: pickFiles, title: '讀取角色卡圖片、pokepast 文字或戰場紀錄檔（也可以直接拖進頁面）' }, '📂', h('span', { class: 'tk-bl' }, ' 讀取檔案')),
         h('button', { onclick: openIO, title: '下載戰場紀錄檔、開新場次' }, '💾', h('span', { class: 'tk-bl' }, ' 存檔')),
-        h('button', { class: 'tk-icon', onclick: openSettings, title: '設定', 'aria-label': '設定' }, '⚙'),
-        h('button', { class: 'tk-icon', onclick: openHelp, title: '說明與快捷鍵（?）', 'aria-label': '說明' }, '？')));
+        h('button', { class: 'tk-icon', onclick: openHelp, title: '說明、快捷鍵與設定（?）', 'aria-label': '說明與設定' }, '？')));
   }
 
   // 行動順序條：依先攻排好的頭像，點一下選取、拖動改順序
@@ -1399,18 +1398,19 @@
     const saved = S.saved ? new Date(S.saved) : null;
     const body = h('div', { class: 'io' },
       h('p', { class: 'tk-okline' }, '✔ 每次修改都會自動存在這個瀏覽器裡', saved ? `（上次：${pad2(saved.getHours())}:${pad2(saved.getMinutes())}）` : '', '。換電腦、換瀏覽器或清除網站資料就會消失，跑完團請下載一份。'),
-      h('h4', {}, '下載'),
-      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => { const n = exportSession(); msg.className = 'pkio-msg'; msg.textContent = '已下載 ' + n; } }, '下載戰場紀錄檔 (.json)')),
-      h('p', { class: 'muted small' }, '包含參戰者、HP 與狀態、戰場條目與設定；不含行動紀錄。下次用「讀取檔案」接續。'),
-      h('h4', {}, '讀取'),
-      h('div', { class: 'row' }, h('button', { onclick: () => { m.close(); pickFiles(); } }, '📂 讀取檔案…')),
-      h('p', { class: 'muted small' }, '戰場紀錄檔會取代目前的場次；角色卡圖片會加入訓練家與隊伍；pokepast 文字會加入寶可夢。也可以直接把檔案拖進頁面。'), msg,
-      h('h4', {}, '開新場次'),
-      h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => {
-        if (!confirm('開新場次？目前的場次會被清空（可以用復原找回，但關掉分頁就沒了，建議先下載）。')) return;
-        const keep = { sides: S.sides, settings: S.settings };
-        commit(() => { S = Object.assign(F.newSession(), keep); UI.sel = null; }, '開新場次'); m.close();
-      } }, '開新場次（清空）'), h('small', { class: 'muted' }, '會保留側的名稱、顏色與規則設定。')));
+      h('div', { class: 'row tk-io3' },
+        h('button', { onclick: () => { m.close(); pickFiles(); } }, '📂 讀取檔案'),
+        h('button', { class: 'primary', onclick: () => { const n = exportSession(); msg.className = 'pkio-msg'; msg.textContent = '已下載 ' + n; } }, '⬇ 下載檔案'),
+        h('button', { class: 'danger', onclick: () => {
+          if (!confirm('開新場次？目前的場次會被清空（可以用復原找回，但關掉分頁就沒了，建議先下載）。')) return;
+          const keep = { sides: S.sides, settings: S.settings };
+          commit(() => { S = Object.assign(F.newSession(), keep); UI.sel = null; }, '開新場次'); m.close();
+        } }, '開新場次')),
+      msg,
+      h('ul', { class: 'muted small tk-iohelp' },
+        h('li', {}, h('b', {}, '讀取檔案'), '：戰場紀錄檔（取代目前的場次）、角色卡圖片（加入訓練家與隊伍）、pokepast 文字（加入寶可夢）。也可以直接把檔案拖進頁面。'),
+        h('li', {}, h('b', {}, '下載檔案'), '：戰場紀錄檔（.json），含參戰者、HP 與狀態、戰場條目與設定，不含行動紀錄。'),
+        h('li', {}, h('b', {}, '開新場次'), '：清空目前的場次，保留側的名稱、顏色與規則設定。')));
     const m = modal('存檔', body);
   }
 
@@ -1451,9 +1451,9 @@
   }
 
   // ───────── 設定 ─────────
-  function openSettings() {
-    const body = h('div', {});
-    modal('設定', body);
+  // 設定（側、規則）：畫進說明視窗裡
+  function settingsPanel() {
+    const body = h('div', { class: 'tk-settings' });
     function draw() {
       const st = S.settings;
       const sideRows = S.sides.map((sd) => {
@@ -1473,7 +1473,7 @@
         } }, '刪除');
         return h('div', { class: 'srow' }, col, nm, h('small', { class: 'muted' }, main ? { s1: '綠區', s2: '紅區', s3: '白區' }[sd.id] : '額外'), h('label', { class: 'small' }, '玩家看板 HP：', hp), del);
       });
-      body.replaceChildren(
+      body.replaceChildren(...[
         h('h4', {}, '側（陣營）'),
         h('p', { class: 'muted small' }, '戰場圖有三個固定區域：綠（玩家方）、紅（敵方）、白（中立／全場），可以改名改色但不能刪。再新增的側會在戰場圖下面多一條，棋子拖進去就換成那一側。'),
         sideRows,
@@ -1482,9 +1482,10 @@
         h('label', { class: 'rad' }, h('input', { type: 'radio', name: 'dm', checked: st.defMode === 1, onchange: () => { commit(() => { st.defMode = 1; }, '雙防：選項 1'); draw(); } }), ' 選項 1（桌遊體驗者）：防禦與特防都等於體魄'),
         h('label', { class: 'rad' }, h('input', { type: 'radio', name: 'dm', checked: st.defMode !== 1, onchange: () => { commit(() => { st.defMode = 2; }, '雙防：選項 2'); draw(); } }), ' 選項 2（電子遊戲愛好者，預設）：防禦＝體魄、特防＝洞察'),
         st.defMode !== 1 ? h('label', { class: 'rad' }, h('input', { type: 'checkbox', checked: st.hpStat === 'ins', onchange: (e) => { commit(() => { st.hpStat = e.target.checked ? 'ins' : 'vit'; }, '最大 HP 計算方式'); draw(); } }), ' 最大 HP 改用洞察計算') : null,
-        h('p', { class: 'muted small' }, '個別參戰者的最大 HP 可以在「✎ 編輯」裡覆寫。'));
+        h('p', { class: 'muted small' }, '個別參戰者的最大 HP 可以在「✎ 編輯」裡覆寫。')].flat().filter(Boolean));
     }
     draw();
+    return body;
   }
 
   // ───────── 說明 ─────────
@@ -1512,7 +1513,11 @@
         h('li', {}, '手機或想看清單時，切到「清單」。')),
       h('h4', {}, '快捷鍵（不在輸入框時）'),
       h('div', { class: 'tk-kbs' }, kb('N', '行動了，換下一位（還沒開始時＝開始）'), kb('H', '保留，換下一位'), kb('E', '結束本輪'), kb('Ctrl+Z', '復原'), kb('Ctrl+Y', '重做'), kb('Esc', '關閉彈窗'), kb('?', '這份說明')));
-    modal('說明', body);
+    body.append(h('h4', {}, '連結'),
+      h('ul', {}, h('li', {}, h('a', { href: SITE, target: '_blank', rel: 'noopener' }, 'Pokérole 3.0 繁中規則站 ↗')),
+        h('li', {}, h('a', { href: SITE + 'card.html', target: '_blank', rel: 'noopener' }, '角色卡（製作玩家與 NPC 的角色卡圖片）↗'))),
+      h('h3', { class: 'tk-h3' }, '設定'), settingsPanel());
+    modal('說明與設定', body, { wide: true });
   }
 
   // ───────── 啟動 ─────────
