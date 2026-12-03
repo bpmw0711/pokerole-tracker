@@ -693,16 +693,33 @@
     if (st.rounds != null && st.rounds !== '') t += `（${st.rounds === 0 ? '到期' : '剩 ' + st.rounds + ' 輪'}）`;
     return t;
   }
+  // 規則書 v3：灼傷、中毒、劇毒在陷入狀態的當下就造成一次傷害（之後每個戰鬥輪結束時再結算）
+  const ONSET = { burn: (lv) => lv, poison: () => 2, badPoison: () => 2 };
+  function onsetNote(c, dmg) {
+    if (!dmg || R.isDown(c)) return '';
+    const old = c.state.hp, v = Math.max(0, old - dmg);
+    fx(c.id, '-' + dmg, 'dmg');
+    return `，立即受到 ${dmg} 點傷害（HP ${old} → ${v}${v <= 0 ? '，倒下' : ''}）`;
+  }
+  function onsetHit(c, dmg, note) {
+    if (!note) return;
+    c.state.hp = Math.max(0, c.state.hp - dmg);
+    if (c.state.hp <= 0) c.state.fainted = true;
+  }
   function toggleStatus(c, k) {
     const i = c.state.status.findIndex((s) => s.kind === k);
     if (k === 'burn' && i >= 0) {
       const st = c.state.status[i], lv = st.level || 1;
-      if (lv < 3) return commit(() => { st.level = lv + 1; }, `${cname(c)} 灼傷升為 ${lv + 1} 級`);
+      if (lv < 3) {
+        const note = onsetNote(c, lv + 1);
+        return commit(() => { st.level = lv + 1; onsetHit(c, lv + 1, note); }, `${cname(c)} 灼傷升為 ${lv + 1} 級${note}`);
+      }
       return commit(() => { c.state.status.splice(i, 1); }, `${cname(c)} 解除灼傷`);
     }
     if (i >= 0) return commit(() => { c.state.status.splice(i, 1); }, `${cname(c)} 解除${F.STATUS_ZH[k]}`);
     fx(c.id, F.STATUS_ZH[k], 'st');
-    commit(() => { c.state.status.push({ kind: k, level: k === 'burn' ? 1 : undefined, rounds: null, n: 0, note: '' }); }, `${cname(c)} 陷入${F.STATUS_ZH[k]}`);
+    const d = ONSET[k] ? ONSET[k](1) : 0, note = onsetNote(c, d);
+    commit(() => { c.state.status.push({ kind: k, level: k === 'burn' ? 1 : undefined, rounds: null, n: 0, note: '' }); onsetHit(c, d, note); }, `${cname(c)} 陷入${F.STATUS_ZH[k]}${note}`);
   }
   const numIn = (v, set, attrs) => h('input', Object.assign({ type: 'number', min: '0', value: v, onchange: (e) => set(num(e.target.value)) }, attrs || {}));
   function statusSec(c) {
@@ -710,7 +727,7 @@
     const btns = kinds.map((k) => {
       const st = c.state.status.find((s) => s.kind === k), col = BD.STATUS_COLOR[k];
       return h('button', { class: 'tk-st' + (st ? ' on' : ''), style: { '--c': col[0], '--ci': col[1] }, 'aria-pressed': String(!!st),
-        title: k === 'burn' ? '點擊循環：1 級 → 2 級 → 3 級 → 解除' : st ? '點一下解除' : '點一下加上', onclick: () => toggleStatus(c, k) },
+        title: k === 'burn' ? '點擊循環：1 級 → 2 級 → 3 級 → 解除（陷入或升級時立即扣該級的傷害；只想改等級請用下方的數字欄）' : st ? '點一下解除' : (ONSET[k] ? '點一下加上（陷入時立即受到 2 點傷害）' : '點一下加上'), onclick: () => toggleStatus(c, k) },
       F.STATUS_ZH[k], k === 'burn' && st ? h('small', {}, ` ${st.level || 1}級`) : null);
     });
     btns.push(h('button', { class: 'tk-st add', onclick: () => {
@@ -1312,7 +1329,7 @@
       items.length ? h('div', {}, items.map((it, i) => h('label', { class: 'eoritem' }, checks[i], h('span', {}, it.text), it.dmg ? h('b', { class: 'dmg' }, `−${it.dmg} HP`) : h('small', { class: 'muted' }, '（提醒）'))))
         : h('p', { class: 'muted small' }, '沒有需要結算的異常狀態或天氣傷害。'),
       items.length ? h('label', { class: 'autoeor' }, auto, ' 自動扣除勾選項目的 HP（關著就只是提醒，由你自己改血量）') : null,
-      items.length ? h('p', { class: 'muted small' }, '灼傷 1／2／3 級每輪 1／2／3 點（3 級每輪再 +1）、中毒 2 點、劇毒 2 點每輪 +1、沙暴與冰雹 1 點。實際以你的判定為準，打勾才會處理。') : null,
+      items.length ? h('p', { class: 'muted small' }, '灼傷 1／2／3 級每輪 1／2／3 點（3 級每輪再 +1）、中毒 2 點、劇毒 2 點每輪 +1、沙暴與冰雹 1 點。陷入狀態當下的那一次傷害，在點狀態按鈕時已經扣過。實際以你的判定為準，打勾才會處理。') : null,
       timers.length ? [h('h4', {}, '倒數'), h('ul', { class: 'timers' }, timers.map((t) => h('li', {}, t.text, '　剩 ', h('b', {}, t.left), ' 輪 → ', t.left - 1 <= 0 ? h('b', { class: 'dn' }, '到期') : `剩 ${t.left - 1} 輪`)))] : null,
       downs.length ? [h('h4', {}, '倒下的參戰者（戰鬥輪結束時，訓練家可以收回並換新的）'),
         downs.map((c, i) => h('label', { class: 'eoritem' }, bench[i], h('span', {}, `${cname(c)} 收回，移到後備`)))] : null,

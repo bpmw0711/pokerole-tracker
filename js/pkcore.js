@@ -24,8 +24,8 @@ function norm(t){return String(t||'').normalize('NFKC').toLowerCase().replace(/�
 // ---------- 規則 ----------
 function isFull(x){return x.st.every(function(a){return a[0]>=a[1]})}// 圖鑑能力值全滿：視為傳說或幻之，沒有能力值上限
 function capOf(x,k,rank){return isFull(x)?Infinity:x.st[k][1]+(rank===8?2:0)}
-function bonus(s){return s.rank===7?3:0}// 大師級：HP、意志、先攻、防禦與特防 +3
-function dice(s){return s.rank===7?2:0}// 大師級：涉及技能的擲骰 +2 顆骰
+function bonus(s){return s.rank>=7?3:0}// 大師級以上（v3 冠軍級也有）：HP、意志、先攻、防禦與特防 +3
+function dice(s){return s.rank>=7?2:0}// 大師級以上：涉及技能的擲骰 +2 顆骰
 function will(s){return s.st[4]+3+bonus(s)}
 function hp(s,x){return (x.hp||0)+s.st[2]+bonus(s)}
 function slots(s){return s.st[4]+3}
@@ -145,7 +145,7 @@ function sheetHTML(s,o){var x=D[s.i],c=TC[x.ty[0]]||'#888',c2=TC[x.ty[1]]||c;
   (nature?'<p class="ge"><b>'+esc(nature.n)+'</b>：'+esc(nature.k)+'。<a href="'+RULES+'create-20.html"'+BLANK+'>性格說明</a></p>':'')+
   (ab?'<p class="ge"><b>'+esc(ab.z||s.ab)+'</b>：'+esc(ab.e)+'</p>':'')+
   '<div class="facts gsmall">'+fact('建議階級',RZ[x.rk]||'—')+fact('進化階段',x.stage||'—')+fact('身高／體重',(x.h||'—')+' m／'+(x.w||'—')+' kg')+'</div></section>';
- h+='<section class="dsec"><h3>戰鬥數值'+(s.rank===7?'<small>含大師級 +3 與涉及技能的 +2 骰</small>':'')+'</h3><div class="facts gfacts">'+fact('HP',hp(s,x))+fact('意志',will(s))+fact('先攻值',dex+s.sk[SI['警覺']]+bo)+fact('防禦',s.st[2]+bo)+fact('特防',s.st[4]+bo)+fact('閃避骰池',dex+s.sk[SI['閃避']]+dc)+fact('對抗骰池',clashP)+fact('目標上限',rkv[4])+'</div>'+
+ h+='<section class="dsec"><h3>戰鬥數值'+(s.rank>=7?'<small>含'+(s.rank===8?'冠軍級（與大師級相同）':'大師級')+'的 +3 與涉及技能的 +2 骰</small>':'')+'</h3><div class="facts gfacts">'+fact('HP',hp(s,x))+fact('意志',will(s))+fact('先攻值',dex+s.sk[SI['警覺']]+bo)+fact('防禦',s.st[2]+bo)+fact('特防',s.st[4]+bo)+fact('閃避骰池',dex+s.sk[SI['閃避']]+dc)+fact('對抗骰池',clashP)+fact('目標上限',rkv[4])+'</div>'+
   '<div class="gmxs">'+(mx.w.length?'<div><span>弱點</span>'+mxChips(mx.w)+'</div>':'')+(mx.r.length?'<div><span>抗性</span>'+mxChips(mx.r)+'</div>':'')+(mx.i.length?'<div><span>免疫</span>'+mxChips(mx.i)+'</div>':'')+'</div></section></div>';
  var full=isFull(x);
  h+='<div class="gcols"><section class="dsec"><h3>能力值'+remark(s,'st',x)+rrBtn('st')+'</h3>'+
